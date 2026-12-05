@@ -314,6 +314,11 @@ export function useData(userId) {
   // ---------------- PRESUPUESTOS (con líneas) ----------------
   // Se reemplazan todas las líneas del presupuesto en cada guardado: más simple
   // y fiable que hacer diffing, y el volumen de líneas por presupuesto es bajo.
+  // Cabecera + líneas se guardan en una sola llamada a una función de
+  // Postgres (guardar_presupuesto, ver migration_017) para que sea una
+  // operación atómica: si algo falla a mitad de camino, el presupuesto
+  // anterior sigue completo en vez de quedar con la cabecera nueva y las
+  // líneas a medias.
   const savePresupuesto = async (p) => {
     const { lineas, ...cabecera } = p;
     const base = (lineas || []).reduce((s, l) => s + Number(l.importe || 0), 0);
@@ -364,23 +369,33 @@ export function useData(userId) {
       }
     }
 
-    const saved = await saveRow('presupuestos', 'presupuestos', { ...cabecera, obraId, total });
+    const headerPayload = sanitizeForDb(objToSnake({ ...cabecera, obraId, total }));
+    delete headerPayload.id;
+    delete headerPayload.created_at;
+    delete headerPayload.created_by;
 
-    if (cabecera.id) {
-      await supabase.from('presupuesto_lineas').delete().eq('presupuesto_id', saved.id);
-    }
     const lineasPayload = (lineas || []).filter((l) => l.concepto).map((l, idx) => ({
-      presupuesto_id: saved.id,
       concepto: l.concepto,
       cantidad: Number(l.cantidad) || 1,
       precio_unitario: Number(l.precioUnitario) || 0,
       importe: Number(l.importe) || 0,
       orden: idx,
     }));
-    if (lineasPayload.length > 0) {
-      const { error: err } = await supabase.from('presupuesto_lineas').insert(lineasPayload);
-      if (err) throw err;
-    }
+
+    const { data: row, error: err } = await supabase.rpc('guardar_presupuesto', {
+      p_id: cabecera.id || null,
+      p_header: headerPayload,
+      p_lineas: lineasPayload,
+    });
+    if (err) throw err;
+    const saved = rowToCamel(row);
+
+    setData((prev) => ({
+      ...prev,
+      presupuestos: cabecera.id
+        ? prev.presupuestos.map((x) => (x.id === saved.id ? saved : x))
+        : [...prev.presupuestos, saved],
+    }));
     await fetchTable('presupuestoLineas');
     return saved;
   };

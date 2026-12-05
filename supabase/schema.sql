@@ -348,6 +348,129 @@ create table if not exists presupuesto_lineas (
 );
 create index if not exists presupuesto_lineas_presupuesto_id_idx on presupuesto_lineas(presupuesto_id);
 
+-- Guardado atómico de presupuestos (cabecera + líneas) — ver migration_017.
+create or replace function guardar_presupuesto(
+  p_id uuid,
+  p_header jsonb,
+  p_lineas jsonb
+) returns presupuestos
+language plpgsql
+security invoker
+as $$
+declare
+  v_row presupuestos;
+begin
+  if p_id is null then
+    insert into presupuestos (
+      cliente_id, obra_id, numero, fecha, validez_dias, estado,
+      fecha_aceptacion, direccion_obra, notas, iva, total,
+      enviado_a, fecha_envio, created_by
+    ) values (
+      nullif(p_header->>'cliente_id', '')::uuid,
+      nullif(p_header->>'obra_id', '')::uuid,
+      p_header->>'numero',
+      coalesce(nullif(p_header->>'fecha', '')::date, current_date),
+      coalesce((p_header->>'validez_dias')::integer, 30),
+      coalesce(p_header->>'estado', 'borrador'),
+      nullif(p_header->>'fecha_aceptacion', '')::date,
+      p_header->>'direccion_obra',
+      p_header->>'notas',
+      coalesce((p_header->>'iva')::numeric, 21),
+      coalesce((p_header->>'total')::numeric, 0),
+      p_header->>'enviado_a',
+      nullif(p_header->>'fecha_envio', '')::timestamptz,
+      auth.uid()
+    ) returning * into v_row;
+  else
+    update presupuestos set
+      cliente_id = nullif(p_header->>'cliente_id', '')::uuid,
+      obra_id = nullif(p_header->>'obra_id', '')::uuid,
+      numero = p_header->>'numero',
+      fecha = coalesce(nullif(p_header->>'fecha', '')::date, current_date),
+      validez_dias = coalesce((p_header->>'validez_dias')::integer, 30),
+      estado = coalesce(p_header->>'estado', 'borrador'),
+      fecha_aceptacion = nullif(p_header->>'fecha_aceptacion', '')::date,
+      direccion_obra = p_header->>'direccion_obra',
+      notas = p_header->>'notas',
+      iva = coalesce((p_header->>'iva')::numeric, 21),
+      total = coalesce((p_header->>'total')::numeric, 0),
+      enviado_a = p_header->>'enviado_a',
+      fecha_envio = nullif(p_header->>'fecha_envio', '')::timestamptz
+    where id = p_id
+    returning * into v_row;
+
+    if not found then
+      raise exception 'Presupuesto % no encontrado o sin permiso para editarlo', p_id;
+    end if;
+
+    delete from presupuesto_lineas where presupuesto_id = v_row.id;
+  end if;
+
+  insert into presupuesto_lineas (
+    presupuesto_id, concepto, cantidad, precio_unitario, importe, orden
+  )
+  select
+    v_row.id,
+    l->>'concepto',
+    coalesce((l->>'cantidad')::numeric, 1),
+    coalesce((l->>'precio_unitario')::numeric, 0),
+    coalesce((l->>'importe')::numeric, 0),
+    (ord - 1)::int
+  from jsonb_array_elements(coalesce(p_lineas, '[]'::jsonb)) with ordinality as t(l, ord)
+  where nullif(trim(l->>'concepto'), '') is not null;
+
+  return v_row;
+end;
+$$;
+
+grant execute on function guardar_presupuesto(uuid, jsonb, jsonb) to authenticated;
+
+-- Consecutivo automático de presupuestos (PRE-{año}-{4 dígitos}, se reinicia
+-- cada año) — ver migration_018. RLS de presupuesto_consecutivos se habilita
+-- más abajo, junto con la de presupuestos, porque depende de is_staff().
+create table if not exists presupuesto_consecutivos (
+  anio integer primary key,
+  ultimo integer not null default 0
+);
+
+create or replace function siguiente_numero_presupuesto(p_anio integer)
+returns text
+language plpgsql
+security invoker
+as $$
+declare
+  v_ultimo integer;
+begin
+  insert into presupuesto_consecutivos (anio, ultimo)
+  values (p_anio, 1)
+  on conflict (anio) do update set ultimo = presupuesto_consecutivos.ultimo + 1
+  returning ultimo into v_ultimo;
+
+  return 'PRE-' || p_anio || '-' || lpad(v_ultimo::text, 4, '0');
+end;
+$$;
+
+create or replace function asignar_numero_presupuesto()
+returns trigger
+language plpgsql
+security invoker
+as $$
+begin
+  if new.numero is null or trim(new.numero) = '' then
+    new.numero := siguiente_numero_presupuesto(extract(year from coalesce(new.fecha, current_date))::integer);
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_asignar_numero_presupuesto on presupuestos;
+create trigger trg_asignar_numero_presupuesto
+before insert on presupuestos
+for each row
+execute function asignar_numero_presupuesto();
+
+grant execute on function siguiente_numero_presupuesto(integer) to authenticated;
+
 -- ---------------------------------------------------------------------------
 -- CATÁLOGO DE SERVICIOS (para elegir al crear un presupuesto)
 -- ---------------------------------------------------------------------------
@@ -477,7 +600,7 @@ declare
 begin
   for t in select unnest(array[
     'clientes','facturas_venta','abonos','nominas','presupuestos','presupuesto_lineas',
-    'respaldos_semanales','servicios'
+    'presupuesto_consecutivos','respaldos_semanales','servicios'
   ])
   loop
     execute format('alter table %I enable row level security;', t);

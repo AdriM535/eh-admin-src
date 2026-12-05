@@ -13,6 +13,7 @@ export default function PresupuestoForm({ initial, obras, clientes, servicios, p
   );
   const [lineas, setLineas] = useState(initialLineas.length > 0 ? initialLineas : [emptyLinea()]);
   const [otraDireccionObra, setOtraDireccionObra] = useState(!!(initial && initial.direccionObra));
+  const [guardando, setGuardando] = useState(false);
   const set = (k, v) => setF((prev) => ({ ...prev, [k]: v }));
   const marcarAceptado = () => setF((prev) => ({ ...prev, estado: 'aceptado', fechaAceptacion: prev.fechaAceptacion || todayISO() }));
   const setEstado = (v) => setF((prev) => ({ ...prev, estado: v, fechaAceptacion: v === 'aceptado' ? (prev.fechaAceptacion || todayISO()) : prev.fechaAceptacion }));
@@ -95,7 +96,10 @@ export default function PresupuestoForm({ initial, obras, clientes, servicios, p
             {obras.map((o) => <option key={o.id} value={o.id}>{o.codigo ? `${o.codigo} — ${o.nombre}` : o.nombre}</option>)}
           </select>
         </Field>
-        <Field label="Número"><input value={f.numero || ''} onChange={(e) => set('numero', e.target.value)} placeholder="PRE-2026-001" /></Field>
+        <Field label="Número">
+          <input value={f.numero || ''} onChange={(e) => set('numero', e.target.value)} placeholder={f.id ? '' : 'Se asigna solo al guardar'} />
+          {!f.id && <div className="desc" style={{ marginTop: 4 }}>Déjalo vacío para que se asigne automáticamente (PRE-{new Date().getFullYear()}-NNNN), o escribe uno a mano si necesitas hacer coincidir uno ya emitido fuera de la app.</div>}
+        </Field>
       </div>
       <Field label="Dirección de la obra">
         <div style={{ display: 'flex', gap: 16, marginBottom: 6, fontSize: 13 }}>
@@ -184,12 +188,19 @@ export default function PresupuestoForm({ initial, obras, clientes, servicios, p
         <button className="btn ghost" onClick={onClose}>Cancelar</button>
         <button
           className="btn"
-          onClick={() => {
+          disabled={guardando}
+          onClick={async () => {
             if (!f.clienteId) { alert('Selecciona un cliente'); return; }
-            onSave({ ...f, lineas });
+            if (guardando) return; // evita crear dos presupuestos con doble clic
+            setGuardando(true);
+            try {
+              await onSave({ ...f, lineas });
+            } finally {
+              setGuardando(false);
+            }
           }}
         >
-          Guardar
+          {guardando ? 'Guardando…' : 'Guardar'}
         </button>
       </div>
     </Modal>
