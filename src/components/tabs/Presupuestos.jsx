@@ -185,7 +185,7 @@ export default function Presupuestos({ data, actions, calc, setModal }) {
       </div>
       <div className="tblwrap">
         <table>
-          <thead><tr><th>Dirección</th><th>Fecha</th><th>Cliente</th><th>Obra</th><th>Total</th><th>Estado</th><th></th></tr></thead>
+          <thead><tr><th>Dirección</th><th>Fecha</th><th>Cliente</th><th>Número</th><th>Total</th><th>Estado</th><th></th></tr></thead>
           <tbody>
             {presupuestos.length === 0 && <tr><td colSpan="7" className="empty">Sin presupuestos registrados.</td></tr>}
             {presupuestos.map((p) => {
@@ -197,7 +197,7 @@ export default function Presupuestos({ data, actions, calc, setModal }) {
                   <td>{p.direccionObra || obra?.direccion || direccionCliente(cliente) || '—'}</td>
                   <td>{fmtDate(p.fecha)}</td>
                   <td>{cliente ? cliente.nombre : '—'}</td>
-                  <td>{obra ? obra.nombre : '—'}</td>
+                  <td>{p.numero || '—'}</td>
                   <td className="num">{fmtMoney(p.total)}</td>
                   <td>
                     {estadoPill(p.estado)}
