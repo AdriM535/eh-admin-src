@@ -78,6 +78,62 @@ describe('obraStats: margen se calcula sobre base imponible (sin IVA), no sobre 
   });
 });
 
+describe('obraStats: sinGastosAsignados', () => {
+  it('es true cuando la obra facturó pero no tiene ningún gasto directo ni indirecto vinculado', () => {
+    const data = baseData({
+      obras: [{ id: 'o1', estado: 'finalizada' }],
+      facturasVenta: [{ id: 'v1', obraId: 'o1', total: 1000, baseImponible: 1000, cobrado: true }],
+    });
+    const { obrasConStats } = computeAll(data);
+    const s = obrasConStats.find((o) => o.id === 'o1').stats;
+    expect(s.sinGastosAsignados).toBe(true);
+    // El margen sin gastos sale igual al facturado: no debe leerse como resultado real.
+    expect(s.margen).toBe(1000);
+  });
+
+  it('es false en cuanto hay al menos una factura de compra vinculada a la obra', () => {
+    const data = baseData({
+      obras: [{ id: 'o1', estado: 'finalizada' }],
+      facturasVenta: [{ id: 'v1', obraId: 'o1', total: 1000, baseImponible: 1000, cobrado: true }],
+      facturasCompra: [{ id: 'c1', obraId: 'o1', total: 200 }],
+    });
+    const { obrasConStats } = computeAll(data);
+    expect(obrasConStats.find((o) => o.id === 'o1').stats.sinGastosAsignados).toBe(false);
+  });
+});
+
+describe('rentabilidadPorCliente', () => {
+  it('solo cuenta obras finalizadas cuyo cierre cae en el año pedido, agrupadas por cliente', () => {
+    const data = baseData({
+      clientes: [{ id: 'cl1', nombre: 'Cliente Uno' }],
+      obras: [
+        { id: 'o1', clienteId: 'cl1', estado: 'finalizada', fechaFin: '2026-05-10' },
+        { id: 'o2', clienteId: 'cl1', estado: 'finalizada', fechaFin: '2025-05-10' }, // otro año: no cuenta
+        { id: 'o3', clienteId: 'cl1', estado: 'activa', fechaFin: '2026-06-01' }, // no finalizada: no cuenta
+      ],
+      facturasVenta: [
+        { id: 'v1', obraId: 'o1', total: 1210, baseImponible: 1000, cobrado: true },
+        { id: 'v2', obraId: 'o2', total: 1000, baseImponible: 1000, cobrado: true },
+      ],
+    });
+    const { rentabilidadPorCliente } = computeAll(data);
+    const filas = rentabilidadPorCliente(2026);
+    expect(filas).toHaveLength(1);
+    expect(filas[0].numObras).toBe(1);
+    expect(filas[0].ingresos).toBe(1000);
+  });
+
+  it('no muestra margen (lo deja en null) mientras ninguna obra del cliente tenga gastos asignados', () => {
+    const data = baseData({
+      clientes: [{ id: 'cl1', nombre: 'Cliente Uno' }],
+      obras: [{ id: 'o1', clienteId: 'cl1', estado: 'finalizada', fechaFin: '2026-05-10' }],
+      facturasVenta: [{ id: 'v1', obraId: 'o1', total: 1000, baseImponible: 1000, cobrado: true }],
+    });
+    const { rentabilidadPorCliente } = computeAll(data);
+    expect(rentabilidadPorCliente(2026)[0].margen).toBeNull();
+  });
+});
+
 describe('statsForMonth: cobrosPorMetodo solo cuenta ventas realmente cobradas', () => {
   it('no incluye facturas emitidas pero pendientes de cobro', () => {
     const data = baseData({

@@ -155,12 +155,18 @@ export function computeAll(data) {
       compras.some(compraBaseEsAproximada) ||
       (obra ? obra.estado !== 'finalizada' : true);
 
+    // Sin ningún gasto (directo ni indirecto) todavía asignado, el margen de
+    // arriba sale igual al facturado — no es que la obra tenga 100% de
+    // margen, es que aún no se le ha cargado ningún coste. Se marca aparte
+    // para no mostrar esa cifra como si fuera un resultado real.
+    const sinGastosAsignados = totalGastos === 0 && costeIndirecto === 0;
+
     return {
       ventas, compras, abonosObra, incidenciasObra, presupuestosObra, totalPresupuestado,
       totalFacturado, totalCobrado, totalCobradoFacturas, totalAbonos, pendienteCobro,
       totalCompras, costeIncidenciasEmpresa, costeIncidenciasEmpleado, totalGastos,
-      costeIndirecto, totalGastosConIndirecto,
-      facturadoBase, comprasBase, costeIndirectoBase, margen, margenReal, margenEstimado,
+      costeIndirecto, totalGastosConIndirecto, sinGastosAsignados,
+      facturadoBase, comprasBase, costeIndirectoBase, gastosBase, margen, margenReal, margenEstimado,
     };
   };
 
@@ -168,6 +174,11 @@ export function computeAll(data) {
 
   const pendienteCobroTotal = sum(data.facturasVenta.filter((f) => !f.cobrado), (f) => f.total);
   const pendientePagoTotal = sum(data.facturasCompra.filter((f) => !f.pagado), (f) => f.total);
+  // Presupuestos todavía sin decisión del cliente (ni aceptados ni rechazados), con IVA.
+  const presupuestosAbiertosTotal = sum(
+    data.presupuestos.filter((p) => p.estado !== 'aceptado' && p.estado !== 'rechazado'),
+    (p) => p.total
+  );
   const totalEnB = sum(data.facturasVenta.filter((f) => f.enB), (f) => f.total) + sum(data.abonos.filter((a) => a.enB), (a) => a.importe);
 
   // desglose por método de pago/cobro (efectivo / tarjeta / transferencia / cuenta)
@@ -244,10 +255,49 @@ export function computeAll(data) {
     });
     const ingresos = meses.reduce((s, m) => s + m.ingresos, 0);
     const gastos = meses.reduce((s, m) => s + m.gastos, 0);
+    const gastosNominas = meses.reduce((s, m) => s + m.gastosNominas, 0);
     const gastosIndirectos = meses.reduce((s, m) => s + m.gastosIndirectos, 0);
     const obrasNuevas = meses.reduce((s, m) => s + m.numObrasNuevas, 0);
     const max = Math.max(1, ...meses.map((m) => Math.max(m.ingresos, m.gastos)));
-    return { year, meses, ingresos, gastos, gastosIndirectos, margen: ingresos - gastos, obrasNuevas, max };
+    return { year, meses, ingresos, gastos, gastosNominas, gastosIndirectos, margen: ingresos - gastos, obrasNuevas, max };
+  };
+
+  // ---------------- rentabilidad por cliente (obras finalizadas de un año) ----------------
+  // Misma idea que la V17: solo cuenta obras finalizadas cuya fecha (fin, o
+  // inicio si no tiene fin) cae en el año elegido. El margen de un cliente
+  // solo se muestra cuando al menos una de sus obras tiene gasto asignado;
+  // si no, se avisa en vez de enseñar un margen inflado (ver sinGastosAsignados).
+  const fechaCierreObra = (o) => o.fechaFin || o.fechaInicio || (o.createdAt || '').slice(0, 10);
+  const rentabilidadPorCliente = (year) => {
+    const obrasDelAno = obrasConStats.filter(
+      (o) => o.estado === 'finalizada' && fechaCierreObra(o).slice(0, 4) === String(year)
+    );
+    const porCliente = {};
+    obrasDelAno.forEach((o) => {
+      const key = o.clienteId || 'sin-cliente';
+      if (!porCliente[key]) {
+        const cliente = clienteById(o.clienteId);
+        porCliente[key] = {
+          clienteId: o.clienteId,
+          clienteNombre: cliente ? cliente.nombre : 'Sin cliente',
+          numObras: 0, ingresos: 0, gastos: 0, cobrado: 0, porCobrar: 0, conGastosAsignados: false,
+        };
+      }
+      const g = porCliente[key];
+      g.numObras += 1;
+      g.ingresos += o.stats.facturadoBase;
+      g.gastos += o.stats.gastosBase + o.stats.costeIndirectoBase;
+      g.cobrado += o.stats.totalCobrado;
+      g.porCobrar += o.stats.pendienteCobro;
+      if (!o.stats.sinGastosAsignados) g.conGastosAsignados = true;
+    });
+    return Object.values(porCliente)
+      .map((g) => ({
+        ...g,
+        margen: g.conGastosAsignados ? g.ingresos - g.gastos : null,
+        margenPct: g.conGastosAsignados && g.ingresos ? (g.ingresos - g.gastos) / g.ingresos : null,
+      }))
+      .sort((a, b) => b.ingresos - a.ingresos);
   };
 
   const obrasActivas = obrasConStats.filter((o) => o.estado === 'activa');
@@ -280,9 +330,9 @@ export function computeAll(data) {
     currentYear,
     clienteById, obraById, personalById,
     obraStats, obrasConStats, obrasActivas,
-    statsForMonth, statsForYear, indirectoObraMes,
+    statsForMonth, statsForYear, indirectoObraMes, rentabilidadPorCliente,
     gastosIndirectosTotal, gastosIndirectosSinAsignar,
-    pendienteCobroTotal, pendientePagoTotal, totalEnB,
+    pendienteCobroTotal, pendientePagoTotal, totalEnB, presupuestosAbiertosTotal,
     entregaStats, entregasConStats, cajaSaldo, cajaPendienteJustificar, ingresosEfectivo, gastosEfectivoDirectos, totalEntregasEfectivo,
   };
 }

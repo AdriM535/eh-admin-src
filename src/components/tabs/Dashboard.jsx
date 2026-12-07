@@ -26,17 +26,19 @@ export default function Dashboard({ data, calc, setTab }) {
   const {
     pendienteCobroTotal, pendientePagoTotal, totalEnB, obrasActivas,
     cajaSaldo, cajaPendienteJustificar, currentYear,
-    gastosIndirectosSinAsignar,
+    gastosIndirectosSinAsignar, presupuestosAbiertosTotal,
   } = calc;
 
   const hoy = new Date();
   const [mMonth, setMMonth] = useState(hoy.getMonth() + 1);
   const [mYear, setMYear] = useState(hoy.getFullYear());
   const [aYear, setAYear] = useState(hoy.getFullYear());
+  const [clienteFiltro, setClienteFiltro] = useState('todos');
 
   const ms = calc.statsForMonth(`${mYear}-${pad2(mMonth)}`);
   const ys = calc.statsForYear(aYear);
   const ysPrev = calc.statsForYear(aYear - 1);
+  const rentCliente = calc.rentabilidadPorCliente(aYear).filter((r) => clienteFiltro === 'todos' || r.clienteId === clienteFiltro);
 
   const anosDisponibles = [currentYear, currentYear - 1, currentYear - 2, currentYear - 3];
 
@@ -59,6 +61,9 @@ export default function Dashboard({ data, calc, setTab }) {
       <div className="ledger" style={{ marginTop: -18 }}>
         <div className={'cell' + (cajaSaldo < 0 ? ' warn' : ' ok')} style={{ cursor: 'pointer' }} onClick={() => setTab && setTab('caja')}><div className="lbl">Saldo de caja</div><div className="val">{fmtMoney(cajaSaldo)}</div></div>
         <div className={'cell' + (cajaPendienteJustificar > 0 ? ' warn' : '')} style={{ cursor: 'pointer' }} onClick={() => setTab && setTab('caja')}><div className="lbl">Pendiente de justificar</div><div className="val">{fmtMoney(cajaPendienteJustificar)}</div></div>
+        <div className="cell" style={{ cursor: 'pointer' }} onClick={() => setTab && setTab('presupuestos')} title="Presupuestos sin decisión del cliente todavía (ni aceptados ni rechazados), con IVA">
+          <div className="lbl">Presupuestos abiertos</div><div className="val">{fmtMoney(presupuestosAbiertosTotal)}</div>
+        </div>
       </div>
 
       {/* ---------------- VISTA MENSUAL (interactiva) ---------------- */}
@@ -83,6 +88,7 @@ export default function Dashboard({ data, calc, setTab }) {
       <div className="ledger" style={{ marginTop: -18 }}>
         <div className="cell" title="Facturado menos gastos sobre base imponible (sin IVA): el IVA no es beneficio ni coste real, es dinero de paso hacia Hacienda."><div className="lbl">Margen del mes (sin IVA)</div><div className="val">{fmtMoney(ms.margen)}</div></div>
         <div className="cell" style={{ cursor: 'pointer' }} onClick={() => setTab && setTab('obras')}><div className="lbl">Obras nuevas este mes</div><div className="val">{ms.numObrasNuevas}</div></div>
+        <div className="cell" style={{ cursor: 'pointer' }} onClick={() => setTab && setTab('personal')} title="Nóminas pagadas en el mes (ya incluido dentro de Gastos, no se suma aparte)"><div className="lbl">Coste de personal del mes</div><div className="val">{fmtMoney(ms.gastosNominas)}</div></div>
       </div>
 
       <div className="section-title">Cobros y gastos de {MESES[mMonth - 1]} {mYear} por método</div>
@@ -137,6 +143,10 @@ export default function Dashboard({ data, calc, setTab }) {
           <div className="lbl">Gasto indirecto prorrateado en {aYear}</div>
           <div className="val">{fmtMoney(ys.gastosIndirectos)}</div>
         </div>
+        <div className="cell" style={{ cursor: 'pointer' }} onClick={() => setTab && setTab('personal')} title="Nóminas pagadas en el año (ya incluido dentro de Gastos, no se suma aparte)">
+          <div className="lbl">Coste de personal en {aYear}</div>
+          <div className="val">{fmtMoney(ys.gastosNominas)}</div>
+        </div>
         {gastosIndirectosSinAsignar > 0 && (
           <div className="cell warn" style={{ gridColumn: 'span 3' }} title="Meses con gasto indirecto (papelería, impuestos, personal admin. y nóminas) en los que ninguna obra tuvo movimiento, así que no se pudo repartir">
             <div className="lbl">Gasto indirecto sin asignar (histórico)</div>
@@ -190,6 +200,38 @@ export default function Dashboard({ data, calc, setTab }) {
           </tbody>
         </table>
       </div>
+
+      <div className="pagehead" style={{ marginTop: 8 }}>
+        <div className="section-title" style={{ margin: 0 }}>Rentabilidad por cliente — obras finalizadas en {aYear}</div>
+        <select value={clienteFiltro} onChange={(e) => setClienteFiltro(e.target.value)}>
+          <option value="todos">Todos los clientes</option>
+          {data.clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+        </select>
+      </div>
+      {rentCliente.length === 0 ? (
+        <div className="empty">Ninguna obra finalizada {clienteFiltro === 'todos' ? `en ${aYear}` : `de este cliente en ${aYear}`} todavía.</div>
+      ) : (
+        <div className="tblwrap" style={{ marginBottom: 20 }}>
+          <table>
+            <thead><tr><th>Cliente</th><th>Obras</th><th>Ingresos</th><th>Gastos</th><th>Margen €</th><th>Margen %</th><th>Cobrado</th><th>Por cobrar</th><th></th></tr></thead>
+            <tbody>
+              {rentCliente.map((r) => (
+                <tr key={r.clienteId || 'sin-cliente'}>
+                  <td>{r.clienteNombre}</td>
+                  <td className="num">{r.numObras}</td>
+                  <td className="num">{fmtMoney(r.ingresos)}</td>
+                  <td className="num">{r.conGastosAsignados ? fmtMoney(r.gastos) : '—'}</td>
+                  <td className={'num ' + (r.margen != null ? (r.margen >= 0 ? 'pos' : 'neg') : '')}>{r.margen != null ? fmtMoney(r.margen) : '—'}</td>
+                  <td className="num">{r.margenPct != null ? `${(r.margenPct * 100).toFixed(0)}%` : '—'}</td>
+                  <td className="num">{fmtMoney(r.cobrado)}</td>
+                  <td className="num">{fmtMoney(r.porCobrar)}</td>
+                  <td>{!r.conGastosAsignados && <span className="pill ochre">Sin gastos asignados aún</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="section-title">Obras activas <span className="count">{obrasActivas.length}</span></div>
       {obrasActivas.length === 0 ? (

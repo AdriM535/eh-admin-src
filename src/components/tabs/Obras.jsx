@@ -93,10 +93,14 @@ export default function Obras({ data, actions, calc, setModal, docs, setTab }) {
                     <td className="num">{fmtMoney(o.stats.totalGastos)}</td>
                     <td className="num" title="Parte de los gastos de operación (papelería, impuestos, personal admin. y nóminas) que le corresponde a esta obra">{fmtMoney(o.stats.costeIndirecto)}</td>
                     <td
-                      className={'num ' + (o.stats.margenReal >= 0 ? 'pos' : 'neg')}
-                      title={`Margen sobre base imponible, sin IVA (directo, sin indirecto): ${fmtMoney(o.stats.margen)}.${o.stats.margenEstimado ? ' Estimado: puede haber costes sin registrar o bases imponibles aproximadas.' : ''}`}
+                      className={o.stats.sinGastosAsignados ? '' : 'num ' + (o.stats.margenReal >= 0 ? 'pos' : 'neg')}
+                      title={o.stats.sinGastosAsignados ? 'Todavía no hay ninguna factura de compra ni incidencia vinculada a esta obra, así que no se puede calcular su margen real.' : `Margen sobre base imponible, sin IVA (directo, sin indirecto): ${fmtMoney(o.stats.margen)}.${o.stats.margenEstimado ? ' Estimado: puede haber costes sin registrar o bases imponibles aproximadas.' : ''}`}
                     >
-                      {fmtMoney(o.stats.margenReal)}{o.stats.margenEstimado && <span style={{ marginLeft: 4, fontSize: 10.5, color: 'var(--ink-soft)', fontWeight: 400 }}>(estimado)</span>}
+                      {o.stats.sinGastosAsignados ? (
+                        <span className="pill ochre">Sin gastos asignados</span>
+                      ) : (
+                        <>{fmtMoney(o.stats.margenReal)}{o.stats.margenEstimado && <span style={{ marginLeft: 4, fontSize: 10.5, color: 'var(--ink-soft)', fontWeight: 400 }}>(estimado)</span>}</>
+                      )}
                     </td>
                     <td>
                       <button className="btn ghost small" onClick={() => setExpanded(open ? null : o.id)}>{open ? 'Ocultar' : 'Detalle'}</button>{' '}
@@ -150,25 +154,35 @@ export default function Obras({ data, actions, calc, setModal, docs, setTab }) {
                           <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginBottom: 4 }}>
                             Margen sobre base imponible (sin IVA) — el IVA cobrado/pagado no es beneficio ni coste real, es dinero de paso hacia Hacienda.
                           </div>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', fontWeight: 600 }}>
-                            <span>Margen directo (facturado − gasto directo, sin IVA)</span>
-                            <span>{fmtMoney(o.stats.margen)}</span>
-                          </div>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}>
-                            <span>− Gasto indirecto prorrateado, sin IVA (papelería, impuestos, personal admin. y nóminas)</span>
-                            <span>{fmtMoney(o.stats.costeIndirectoBase)}</span>
-                          </div>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0 8px', fontWeight: 700, borderTop: '1px solid var(--line)' }}>
-                            <span>= Margen{o.stats.margenEstimado ? ' (estimado)' : ''}</span>
-                            <span>{fmtMoney(o.stats.margenReal)}</span>
-                          </div>
-                          {o.stats.margenEstimado && (
-                            <div className="desc" style={{ marginTop: -4, marginBottom: 8 }}>
-                              Estimado: {o.estado !== 'finalizada' ? 'la obra sigue en curso, pueden faltar costes o facturas por registrar. ' : ''}
-                              {(o.stats.ventas.some((v) => v.baseImponible == null) || o.stats.compras.some((c) => !data.facturaCompraLineas.some((l) => l.facturaCompraId === c.id)))
-                                ? 'Alguna factura no tiene el IVA desglosado, se usó el total como aproximación.'
-                                : ''}
+                          {o.stats.sinGastosAsignados ? (
+                            <div className="alertrow" style={{ marginBottom: 8 }}>
+                              <span className="tag">SIN GASTOS ASIGNADOS</span>
+                              Todavía no hay ninguna factura de compra ni incidencia vinculada a esta obra, así que no se puede calcular su margen real.
+                              Vincula los gastos correspondientes desde Facturas de compra (campo "Obra") para que aparezca aquí.
                             </div>
+                          ) : (
+                            <>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', fontWeight: 600 }}>
+                                <span>Margen directo (facturado − gasto directo, sin IVA)</span>
+                                <span>{fmtMoney(o.stats.margen)}</span>
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}>
+                                <span>− Gasto indirecto prorrateado, sin IVA (papelería, impuestos, personal admin. y nóminas)</span>
+                                <span>{fmtMoney(o.stats.costeIndirectoBase)}</span>
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0 8px', fontWeight: 700, borderTop: '1px solid var(--line)' }}>
+                                <span>= Margen{o.stats.margenEstimado ? ' (estimado)' : ''}</span>
+                                <span>{fmtMoney(o.stats.margenReal)}</span>
+                              </div>
+                              {o.stats.margenEstimado && (
+                                <div className="desc" style={{ marginTop: -4, marginBottom: 8 }}>
+                                  Estimado: {o.estado !== 'finalizada' ? 'la obra sigue en curso, pueden faltar costes o facturas por registrar. ' : ''}
+                                  {(o.stats.ventas.some((v) => v.baseImponible == null) || o.stats.compras.some((c) => !data.facturaCompraLineas.some((l) => l.facturaCompraId === c.id)))
+                                    ? 'Alguna factura no tiene el IVA desglosado, se usó el total como aproximación.'
+                                    : ''}
+                                </div>
+                              )}
+                            </>
                           )}
 
                           <b>Facturas de venta ({o.stats.ventas.length})</b>
